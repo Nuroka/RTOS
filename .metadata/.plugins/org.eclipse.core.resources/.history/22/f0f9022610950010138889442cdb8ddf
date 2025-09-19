@@ -1,0 +1,191 @@
+/* USER CODE BEGIN Header */
+/**
+  ******************************************************************************
+  * @file           : main.c
+  * @brief          : Main program body
+  ******************************************************************************
+  * @attention
+  *
+  * Copyright (c) 2025 STMicroelectronics.
+  * All rights reserved.
+  *
+  * This software is licensed under terms that can be found in the LICENSE file
+  * in the root directory of this software component.
+  * If no LICENSE file comes with this software, it is provided AS-IS.
+  *
+  ******************************************************************************
+  */
+/* USER CODE END Header */
+/* Includes ------------------------------------------------------------------*/
+#include "main.h"
+#include "cmsis_os.h"
+#include "string.h" // strlen() 사용을 위해 추가
+#include "stdio.h"  // sprintf() 사용을 위해 추가
+
+/* Private includes ----------------------------------------------------------*/
+/* USER CODE BEGIN Includes */
+
+/* USER CODE END Includes */
+
+/* Private typedef -----------------------------------------------------------*/
+/* USER CODE BEGIN PTD */
+
+/* USER CODE END PTD */
+
+/* Private define ------------------------------------------------------------*/
+/* USER CODE BEGIN PD */
+
+/* USER CODE END PD */
+
+/* Private macro -------------------------------------------------------------*/
+/* USER CODE BEGIN PM */
+
+/* USER CODE END PM */
+
+/* Private variables ---------------------------------------------------------*/
+UART_HandleTypeDef huart2; // UART 핸들러 (CubeMX에서 설정한 이름으로 변경)
+
+osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
+/* USER CODE BEGIN PV */
+
+/* USER CODE END PV */
+
+/* Private function prototypes -----------------------------------------------*/
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+static void MX_USART2_UART_Init(void); // UART 초기화 함수 프로토타입 추가
+void StartDefaultTask(void *argument);
+
+/* USER CODE BEGIN PFP */
+static void led_green_handler(void* parameters);
+static void led_orange_handler(void* parameters);
+static void led_red_handler(void* parameters);
+/* USER CODE END PFP */
+
+/* Private user code ---------------------------------------------------------*/
+/* USER CODE BEGIN 0 */
+
+/* USER CODE END 0 */
+
+/**
+  * @brief  The application entry point.
+  * @retval int
+  */
+int main(void)
+{
+  HAL_Init();
+  SystemClock_Config();
+
+  MX_GPIO_Init();
+  MX_USART2_UART_Init(); // UART 초기화 함수 호출
+
+  /* USER CODE BEGIN 2 */
+  // 네이티브 FreeRTOS API를 사용하므로 CMSIS-OS 관련 코드는 실행되지 않음
+  xTaskCreate(led_green_handler, "LED_green_task", 256, NULL, 1, NULL);
+  xTaskCreate(led_orange_handler, "LED_orange_task", 256, NULL, 2, NULL);
+  xTaskCreate(led_red_handler, "LED_red_task", 256, NULL, 3, NULL);
+
+  vTaskStartScheduler(); // 스케줄러 시작 (이 함수는 반환되지 않음)
+  /* USER CODE END 2 */
+
+  // 아래 코드는 vTaskStartScheduler() 호출로 인해 절대 실행되지 않습니다.
+  osKernelInitialize();
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+  osKernelStart();
+
+  while (1)
+  {
+  }
+}
+
+// ... SystemClock_Config(), MX_GPIO_Init() 함수는 기존과 동일 ...
+
+/**
+  * @brief USART2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART2_UART_Init(void)
+{
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 115200; // 서버와 통신 속도를 맞춰야 함
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+
+/* USER CODE BEGIN 4 */
+// ========== 중요: 수정된 LED 핸들러 함수들 ==========
+static void led_green_handler(void* parameters)
+{
+	TickType_t last_wake_time = xTaskGetTickCount();
+	const TickType_t delay = pdMS_TO_TICKS(1000);
+	uint8_t led_state = 0; // 0 = OFF, 1 = ON
+	char tx_buf[20];
+
+	while(1)
+	{
+		HAL_GPIO_TogglePin(GREEN_LED_GPIO_Port, GREEN_LED_Pin);
+		led_state = !led_state;
+
+		// 상태 메시지를 만들어 UART로 전송
+		sprintf(tx_buf, "GREEN_%s\n", led_state ? "ON" : "OFF");
+		HAL_UART_Transmit(&huart2, (uint8_t*)tx_buf, strlen(tx_buf), 100);
+
+		vTaskDelayUntil(&last_wake_time, delay);
+	}
+}
+
+static void led_orange_handler(void* parameters)
+{
+	TickType_t last_wake_time = xTaskGetTickCount();
+	const TickType_t delay = pdMS_TO_TICKS(800); // 원본 코드 주기로 변경
+	uint8_t led_state = 0;
+	char tx_buf[20];
+
+	while(1)
+	{
+		HAL_GPIO_TogglePin(ORANGE_LED_GPIO_Port, ORANGE_LED_Pin);
+		led_state = !led_state;
+
+		sprintf(tx_buf, "ORANGE_%s\n", led_state ? "ON" : "OFF");
+		HAL_UART_Transmit(&huart2, (uint8_t*)tx_buf, strlen(tx_buf), 100);
+
+		vTaskDelayUntil(&last_wake_time, delay);
+	}
+}
+
+static void led_red_handler(void* parameters)
+{
+	TickType_t last_wake_time = xTaskGetTickCount();
+	const TickType_t delay = pdMS_TO_TICKS(400); // 원본 코드 주기로 변경
+	uint8_t led_state = 0;
+	char tx_buf[20];
+
+	while(1)
+	{
+		HAL_GPIO_TogglePin(RED_LED_GPIO_Port, RED_LED_Pin);
+		led_state = !led_state;
+
+		sprintf(tx_buf, "RED_%s\n", led_state ? "ON" : "OFF");
+		HAL_UART_Transmit(&huart2, (uint8_t*)tx_buf, strlen(tx_buf), 100);
+
+		vTaskDelayUntil(&last_wake_time, delay);
+	}
+}
+/* USER CODE END 4 */
+
+// ... 나머지 파일 내용은 기존과 동일 ...
